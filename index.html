@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>漢字バトラー - レトロRPG風</title>
+<link href="https://googleapis.com" rel="stylesheet">
+<script src="https://unpkg.com"></script>
+<style>
+  :root {
+    --bg-color: #000000; --win-bg: #000022; --border-color: #ffffff;
+    --dmg-color: #ff4444; --heal-color: #44ff44; --buff-color: #44ccff;
+    --debuff-color: #cc66ff; --dice-color: #ffaa00;
+  }
+  * { box-sizing: border-box; font-family: 'DotGothic16', monospace; user-select: none; -webkit-user-select: none; }
+  body { margin: 0; padding: 0; background-color: var(--bg-color); color: #ffffff; display: flex; justify-content: center; align-items: center; min-height: 100vh; overflow: hidden; }
+  #game-container { width: 100%; max-width: 768px; height: 100vh; max-height: 1024px; display: flex; flex-direction: column; justify-content: space-between; padding: 12px; position: relative; background: #0a0a14; }
+  .rpg-window { background-color: var(--win-bg); border: 4px solid var(--border-color); border-radius: 8px; padding: 12px; box-shadow: inset 0 0 0 2px #000, 0 4px 10px rgba(0,0,0,0.8); }
+  @keyframes shakeRed {
+    0%, 100% { transform: translate(0, 0); background-color: #0a0a14; }
+    20% { transform: translate(-12px, 8px); background-color: #660000; }
+    40% { transform: translate(12px, -8px); background-color: #880000; }
+    60% { transform: translate(-8px, -6px); background-color: #550000; }
+    80% { transform: translate(8px, 6px); background-color: #330000; }
+  }
+  .damage-flash { animation: shakeRed 0.45s ease-in-out; }
+
+  #fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; }
+  #effect-summary-bar { display: flex; flex-wrap: wrap; justify-content: space-around; align-items: center; min-height: 54px; font-size: 16px; gap: 8px; }
+  .stat-badge { padding: 2px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); }
+  #battle-stage { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; margin: 8px 0; }
+  #enemy-canvas { width: 192px; height: 192px; image-rendering: pixelated; margin: 10px 0; }
+  .hp-bar-container { width: 80%; max-width: 320px; background: #333; border: 2px solid #fff; height: 18px; margin-top: 4px; }
+  .hp-bar-fill { height: 100%; background: #44ff44; transition: width 0.3s ease; width: 100%; }
+  #message-box { min-height: 96px; font-size: 18px; line-height: 1.5; margin-bottom: 8px; }
+  #kanji-area { display: flex; flex-direction: column; gap: 10px; }
+  #selected-slots { display: flex; justify-content: center; gap: 8px; min-height: 64px; padding: 6px; background: rgba(255,255,255,0.05); border: 2px dashed #666; border-radius: 6px; }
+  #hand-kanji { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .kanji-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px 4px; background: #111133; border: 3px solid #fff; border-radius: 6px; cursor: pointer; }
+  .kanji-tile.used { opacity: 0.25; pointer-events: none; }
+  .kanji-char { font-size: 28px; font-weight: bold; }
+  .kanji-attr { font-size: 12px; margin-top: 2px; }
+  .attr-damage { color: var(--dmg-color); } .attr-heal { color: var(--heal-color); }
+  .attr-buff { color: var(--buff-color); } .attr-debuff { color: var(--debuff-color); } .attr-dice { color: var(--dice-color); }
+  .btn-row { display: flex; gap: 10px; justify-content: center; }
+  button { background: #000044; color: #fff; border: 3px solid #fff; border-radius: 6px; padding: 10px 20px; font-size: 18px; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .overlay-screen { position: absolute; inset: 0; background: rgba(0, 0, 15, 0.96); z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 20px; gap: 16px; text-align: center; }
+  .hidden { display: none !important; }
+  input[type="text"] { background: #000; color: #fff; border: 3px solid #fff; padding: 10px; font-size: 22px; text-align: center; width: 220px; letter-spacing: 4px; }
+</style>
+</head>
+<body>
+<div id="game-container">
+  <canvas id="fx-canvas"></canvas>
+  <div id="effect-summary-bar" class="rpg-window"><span>漢字を並べてください</span></div>
+  <div id="battle-stage">
+    <div id="stage-info" style="font-size: 18px; color: #ffcc00;">STAGE 1 / 5</div>
+    <div id="enemy-name" style="font-size: 20px;">スライムもどき</div>
+    <div class="hp-bar-container"><div id="enemy-hp-bar" class="hp-bar-fill"></div></div>
+    <div id="enemy-hp-text" style="font-size: 14px;">HP: 100 / 100</div>
+    <canvas id="enemy-canvas" width="64" height="64"></canvas>
+    <div style="font-size: 18px;">ゆうしゃ (あなた)</div>
+    <div class="hp-bar-container"><div id="player-hp-bar" class="hp-bar-fill"></div></div>
+    <div id="player-hp-text" style="font-size: 14px;">HP: 100 / 100</div>
+  </div>
+  <div id="message-box" class="rpg-window">▼ コマンドを えらんでください。</div>
+  <div id="kanji-area" class="rpg-window">
+    <div id="selected-slots"></div>
+    <div id="hand-kanji"></div>
+    <div class="btn-row">
+      <button id="btn-clear" onclick="clearSelection()">やりなおす</button>
+      <button id="btn-attack" onclick="executeTurn()" disabled>はつどう！</button>
+    </div>
+  </div>
+  <div id="title-screen" class="overlay-screen">
+    <div id="version-badge" style="position:absolute; top:12px; right:16px; color:#888; font-size:14px;">読み込み中...</div>
+    <h1 style="font-size: 36px; color: #ffcc00; margin: 0;">漢字バトラー</h1>
+    <p id="title-notice" style="font-size: 16px; color: #ccc;">漢字を組み合わせて AI判定で 戦うRPG</p>
+    <div style="display: flex; flex-direction: column; gap: 12px; width: 280px;">
+      <button onclick="startStoryMode()">ストーリーモード (全5戦)</button>
+      <button onclick="openMultiSetup()">マルチモード (通信対戦)</button>
+      <button onclick="startChallengeMode()">チャレンジモード (5T計測)</button>
+      <button onclick="showRanking()">ランキングをみる</button>
+    </div>
+  </div>
+  <div id="multi-screen" class="overlay-screen hidden">
+    <h2 style="color: #ffcc00;">マルチモード (HP 500)</h2>
+    <p>6桁のパスワードを入力して マッチング</p>
+    <input type="text" id="room-pass" maxlength="6" placeholder="123456">
+    <div class="btn-row">
+      <button onclick="hostMultiGame()">へやをつくる</button>
+      <button onclick="joinMultiGame()">さんかする</button>
+    </div>
+    <div id="multi-status" style="color: #44ff44; min-height: 24px;"></div>
+    <button onclick="backToTitle()" style="margin-top: 20px;">もどる</button>
+  </div>
+  <div id="ranking-screen" class="overlay-screen hidden">
+    <h2 style="color: #ffcc00;">チャレンジモード ランキング</h2>
+    <div id="ranking-list" class="rpg-window" style="width: 90%; max-width: 400px; text-align: left; font-size: 18px;"></div>
+    <button onclick="backToTitle()">タイトルへもどる</button>
+  </div>
+</div>
+
+<script>
+const RENTRY_URL = "https://rentry.co/stdgy7xf";
+
+const BASE_KANJI = [
+  { char: "斬", attr: "damage", power: 45 }, { char: "炎", attr: "damage", power: 50 },
+  { char: "雷", attr: "damage", power: 55 }, { char: "氷", attr: "damage", power: 45 },
+  { char: "撃", attr: "damage", power: 40 }, { char: "爆", attr: "damage", power: 65 },
+  { char: "龍", attr: "damage", power: 75 }, { char: "鬼", attr: "damage", power: 60 },
+  { char: "剣", attr: "damage", power: 45 }, { char: "槍", attr: "damage", power: 40 },
+  { char: "矢", attr: "damage", power: 35 }, { char: "拳", attr: "damage", power: 40 },
+  { char: "砕", attr: "damage", power: 50 }, { char: "滅", attr: "damage", power: 70 },
+  { char: "闇", attr: "damage", power: 55 }, { char: "光", attr: "damage", power: 55 },
+  { char: "嵐", attr: "damage", power: 50 }, { char: "岩", attr: "damage", power: 40 },
+  { char: "毒", attr: "damage", power: 35 }, { char: "牙", attr: "damage", power: 45 },
+  { char: "爪", attr: "damage", power: 40 }, { char: "砲", attr: "damage", power: 60 },
+  { char: "弾", attr: "damage", power: 40 }, { char: "刃", attr: "damage", power: 45 },
+  { char: "火", attr: "damage", power: 40 }, { char: "水", attr: "damage", power: 40 },
+  { char: "風", attr: "damage", power: 40 }, { char: "土", attr: "damage", power: 40 },
+  { char: "星", attr: "damage", power: 65 }, { char: "神", attr: "damage", power: 80 },
+  { char: "癒", attr: "heal", power: 50 }, { char: "命", attr: "heal", power: 60 },
+  { char: "薬", attr: "heal", power: 40 }, { char: "愛", attr: "heal", power: 55 },
+  { char: "生", attr: "heal", power: 45 }, { char: "泉", attr: "heal", power: 45 },
+  { char: "緑", attr: "heal", power: 35 }, { char: "森", attr: "heal", power: 40 },
+  { char: "恵", attr: "heal", power: 50 }, { char: "慈", attr: "heal", power: 55 },
+  { char: "温", attr: "heal", power: 35 }, { char: "春", attr: "heal", power: 40 },
+  { char: "花", attr: "heal", power: 35 }, { char: "祈", attr: "heal", power: 50 },
+  { char: "救", attr: "heal", power: 55 }, { char: "聖", attr: "heal", power: 65 },
+  { char: "安", attr: "heal", power: 40 }, { char: "休", attr: "heal", power: 45 },
+  { char: "睡", attr: "heal", power: 40 }, { char: "食", attr: "heal", power: 35 },
+
+  { char: "力", attr: "buff", power: 25 }, { char: "剛", attr: "buff", power: 35 },
+  { char: "速", attr: "buff", power: 25 }, { char: "翔", attr: "buff", power: 30 },
+  { char: "王", attr: "buff", power: 45 }, { char: "覇", attr: "buff", power: 50 },
+  { char: "勇", attr: "buff", power: 35 }, { char: "猛", attr: "buff", power: 40 },
+  { char: "鉄", attr: "buff", power: 30 }, { char: "盾", attr: "buff", power: 30 },
+  { char: "壁", attr: "buff", power: 25 }, { char: "鎧", attr: "buff", power: 35 },
+  { char: "閃", attr: "buff", power: 30 }, { char: "極", attr: "buff", power: 50 },
+  { char: "超", attr: "buff", power: 45 }, { char: "真", attr: "buff", power: 40 },
+  { char: "気", attr: "buff", power: 25 }, { char: "魂", attr: "buff", power: 35 },
+  { char: "昇", attr: "buff", power: 30 }, { char: "輝", attr: "buff", power: 35 },
+  { char: "呪", attr: "debuff", power: 35 }, { char: "弱", attr: "debuff", power: 30 },
+  { char: "縛", attr: "debuff", power: 30 }, { char: "封", attr: "debuff", power: 40 },
+  { char: "眠", attr: "debuff", power: 25 }, { char: "麻", attr: "debuff", power: 30 },
+  { char: "暗", attr: "debuff", power: 25 }, { char: "重", attr: "debuff", power: 30 },
+  { char: "遅", attr: "debuff", power: 25 }, { char: "恐", attr: "debuff", power: 35 },
+  { char: "絶", attr: "debuff", power: 45 }, { char: "崩", attr: "debuff", power: 35 },
+  { char: "衰", attr: "debuff", power: 30 }, { char: "病", attr: "debuff", power: 30 },
+  { char: "霧", attr: "debuff", power: 25 },
+  { char: "運", attr: "dice", power: 0 }, { char: "賭", attr: "dice", power: 0 },
+  { char: "乱", attr: "dice", power: 0 }, { char: "変", attr: "dice", power: 0 },
+  { char: "奇", attr: "dice", power: 0 }, { char: "謎", attr: "dice", power: 0 },
+  { char: "夢", attr: "dice", power: 0 }, { char: "幻", attr: "dice", power: 0 },
+  { char: "無", attr: "dice", power: 0 }, { char: "空", attr: "dice", power: 0 },
+  { char: "天", attr: "dice", power: 0 }, { char: "地", attr: "dice", power: 0 },
+  { char: "時", attr: "dice", power: 0 }, { char: "転", attr: "dice", power: 0 },
+  { char: "戯", attr: "dice", power: 0 }
+];
+
+const BASE_COMBOS = {
+  "火炎": 1.4, "炎龍": 1.6, "雷撃": 1.4, "神龍": 1.8, "覇王": 1.7,
+  "聖光": 1.5, "癒愛": 1.4, "呪縛": 1.5, "封印": 1.5, "絶望": 1.6,
+  "超力": 1.5, "極限": 1.6, "天地": 1.5, "無双": 1.6, "夢幻": 1.5,
+  "爆砕": 1.5, "氷刃": 1.4, "闇滅": 1.6, "鉄壁": 1.4, "勇気": 1.4
+};
+
+let KANJI_POOL = [...BASE_KANJI];
+let AI_COMBO_DICT = { ...BASE_COMBOS };
+let STORY_ENEMIES = [
+  { name: "スライムもどき", hp: 100 }, { name: "もりゴブリン", hp: 250 },
+  { name: "のろいゴースト", hp: 450 }, { name: "かえんドラゴン", hp: 700 },
+  { name: "かんじ魔王", hp: 1000 }
+];
+
+async function loadRemoteConfig() {
+  const badge = document.getElementById("version-badge");
+  try {
+    const rawUrl = RENTRY_URL.replace(/\/$/, "") + "/raw";
+    const proxyUrl = "https://allorigins.win" + encodeURIComponent(rawUrl);
+    const res = await fetch(proxyUrl, { cache: "no-store" });
+    if (!res.ok) throw new Error("fetch failed");
+    const text = await res.text();
+
+    let section = "";
+    const newKanji = [];
+    const newCombos = {};
+    const newEnemies = [];
+    let ver = "Ver 1.0";
+
+    const attrMap = {
+      "ダメージ": "damage", "攻撃": "damage",
+      "かいふく": "heal", "回復": "heal",
+      "バフ": "buff", "強化": "buff",
+      "デバフ": "debuff", "弱体": "debuff",
+      "サイコロ": "dice"
+    };
+
+    text.split(/\r?\n/).forEach(rawLine => {
+      const line = rawLine.trim();
+      if (!line) return;
+      if (line.startsWith("バージョン:") || line.startsWith("バージョン：")) {
+        ver = line.split(/[:：]/)[1].trim();
+      } else if (line.startsWith("お知らせ:") || line.startsWith("お知らせ：")) {
+        document.getElementById("title-notice").innerText = line.split(/[:：]/)[1].trim();
+      } else if (line.includes("【漢字追加】")) {
+        section = "kanji";
+      } else if (line.includes("【コンボ追加】")) {
+        section = "combo";
+      } else if (line.includes("【敵設定】")) {
+        section = "enemy";
+      } else {
+        const parts = line.split(/[,、]/).map(s => s.trim());
+        if (section === "kanji" && parts.length >= 2) {
+          const attr = attrMap[parts[1]] || "damage";
+          const power = parseInt(parts[2], 10) || 50;
+          newKanji.push({ char: parts[0], attr, power });
+        } else if (section === "combo" && parts.length >= 2) {
+          const mult = parseFloat(parts[1]);
+          if (!isNaN(mult)) newCombos[parts[0]] = mult;
+        } else if (section === "enemy" && parts.length >= 2) {
+          const hp = parseInt(parts[1], 10);
+          if (!isNaN(hp)) newEnemies.push({ name: parts[0], hp });
+        }
+      }
+    });
+
+    KANJI_POOL = [...BASE_KANJI, ...newKanji];
+    AI_COMBO_DICT = { ...BASE_COMBOS, ...newCombos };
+    if (newEnemies.length === 5) STORY_ENEMIES = newEnemies;
+    badge.innerText = ver + " (最新)";
+  } catch (e) {
+    badge.innerText = "Ver 1.0 (標準データ)";
+  }
+}
+window.addEventListener("DOMContentLoaded", loadRemoteConfig);
+
+const ATTR_LABELS = {
+  damage: { name: "ダメージ", cls: "attr-damage" },
+  heal:   { name: "かいふく", cls: "attr-heal" },
+  buff:   { name: "バフ",     cls: "attr-buff" },
+  debuff: { name: "デバフ",   cls: "attr-debuff" },
+  dice:   { name: "サイコロ", cls: "attr-dice" }
+};
+
+let gameMode = "story", stage = 1, turnCount = 1, totalChallengeDamage = 0;
+let player = { hp: 100, maxHp: 100, atkBuff: 1.0, defBuff: 1.0 };
+let enemy = { name: "スライム", hp: 100, maxHp: 100, atkDebuff: 1.0 };
+let currentHand = [], selectedIndices = [], isBusy = false;
+let peer = null, conn = null, isHost = false;
+
+function drawEnemyPixelArt(stageNum) {
+  const canvas = document.getElementById("enemy-canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, 64, 64);
+  const palettes = [
+    ["#2288ff", "#66ccff", "#ffffff"], ["#44aa22", "#88ee44", "#ffff66"],
+    ["#aa44cc", "#ee88ff", "#ff4444"], ["#cc3322", "#ff7744", "#ffcc00"],
+    ["#333344", "#8822aa", "#ff0055"]
+  ];
+  const pal = palettes[(stageNum - 1) % palettes.length];
+  const seed = stageNum * 137;
+  for (let y = 12; y < 56; y++) {
+    for (let x = 12; x < 32; x++) {
+      const dist = Math.hypot(x - 32, y - 36);
+      const noise = Math.sin(x * 0.4 + seed) * Math.cos(y * 0.4 + seed);
+      if (dist < 18 + noise * 5) {
+        let color = dist < 12 ? pal[1] : pal[0];
+        if (y >= 28 && y <= 32 && x >= 23 && x <= 26) color = (x === 24 && y === 29) ? pal[2] : "#000000";
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, 1, 1);
+        ctx.fillRect(63 - x, y, 1, 1);
+      }
+    }
+  }
+}
+
+function triggerCanvasEffect(mainAttr) {
+  const canvas = document.getElementById("fx-canvas");
+  const ctx = canvas.getContext("2d");
+  canvas.width = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+  const cx = canvas.width / 2, cy = canvas.height * 0.35;
+  let particles = [];
+  const colors = {
+    damage: ["#ff2222", "#ff8800", "#ffff44"], heal: ["#22ff66", "#88ffaa", "#ffffff"],
+    buff: ["#22ccff", "#66ffff", "#ffffff"], debuff: ["#aa44ff", "#6622aa", "#ff44cc"],
+    dice: ["#ffcc00", "#ff4444", "#44ccff", "#44ff44"]
+  };
+  const palette = colors[mainAttr] || colors.damage;
+  for (let i = 0; i < 45; i++) {
+    const angle = Math.random() * Math.PI * 2, speed = 2 + Math.random() * 8;
+    particles.push({
+      x: cx, y: cy, vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - (mainAttr === "heal" ? 4 : 0),
+      size: 6 + Math.random() * 10,
+      color: palette[Math.floor(Math.random() * palette.length)], life: 1.0
+    });
+  }
+  function animate() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let alive = false;
+    particles.forEach(p => {
+      if (p.life > 0) {
+        alive = true; p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+        ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color;
+        if (mainAttr === "damage") ctx.fillRect(p.x - p.size, p.y - 2, p.size * 2, 4);
+        else ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      }
+    });
+    ctx.globalAlpha = 1.0;
+    if (alive) requestAnimationFrame(animate);
+    else ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+  animate();
+}
+
+function dealHand() {
+  selectedIndices = [];
+  currentHand = [...KANJI_POOL].sort(() => Math.random() - 0.5).slice(0, 8);
+  renderHand();
+  updateEffectPreview();
+}
+
+function renderHand() {
+  const handEl = document.getElementById("hand-kanji");
+  const slotsEl = document.getElementById("selected-slots");
+  handEl.innerHTML = ""; slotsEl.innerHTML = "";
+  selectedIndices.forEach((idx, slotPos) => {
+    const k = currentHand[idx];
+    const div = document.createElement("div");
+    div.className = "kanji-tile";
+    div.innerHTML = `<span class="kanji-char">${k.char}</span><span class="kanji-attr ${ATTR_LABELS[k.attr].cls}">${ATTR_LABELS[k.attr].name}</span>`;
+    div.onclick = () => { if (!isBusy) { selectedIndices.splice(slotPos, 1); renderHand(); updateEffectPreview(); } };
+    slotsEl.appendChild(div);
+  });
+  currentHand.forEach((k, idx) => {
+    const div = document.createElement("div");
+    div.className = "kanji-tile" + (selectedIndices.includes(idx) ? " used" : "");
+    div.innerHTML = `<span class="kanji-char">${k.char}</span><span class="kanji-attr ${ATTR_LABELS[k.attr].cls}">${ATTR_LABELS[k.attr].name}</span>`;
+    div.onclick = () => { if (!isBusy && !selectedIndices.includes(idx)) { selectedIndices.push(idx); renderHand(); updateEffectPreview(); } };
+    handEl.appendChild(div);
+  });
+  document.getElementById("btn-attack").disabled = (selectedIndices.length === 0 || isBusy);
+}
+
+function clearSelection() {
+  if (!isBusy) { selectedIndices = []; renderHand(); updateEffectPreview(); }
+}
+
+function evaluateWord(indices) {
+  if (indices.length === 0) return null;
+  const chosen = indices.map(i => currentHand[i]);
+  const wordStr = chosen.map(c => c.char).join("");
+  const attrCounts = { damage: 0, heal: 0, buff: 0, debuff: 0, dice: 0 };
+  chosen.forEach(c => attrCounts[c.attr]++);
+
+  let aiMultiplier = 1.0, aiComment = "ふつうの 言葉だ。";
+  for (const [combo, mult] of Object.entries(AI_COMBO_DICT)) {
+    if (wordStr.includes(combo)) {
+      aiMultiplier = Math.max(aiMultiplier, mult);
+      aiComment = `「${combo}」の 強い力を 感じる！`;
+    }
+  }
+  if (aiMultiplier === 1.0 && chosen.length >= 3) {
+    aiMultiplier = 1.1 + (chosen.length - 2) * 0.05;
+    aiComment = "漢字の 連なりが 力を 生み出している！";
+  }
+
+  const calcTotal = (attr) => {
+    const count = attrCounts[attr];
+    if (count === 0) return 0;
+    const base = chosen.filter(c => c.attr === attr).reduce((s, c) => s + c.power, 0);
+    return Math.round(base * (1 + (count - 1) * 0.10) * aiMultiplier);
+  };
+
+  let mainAttr = chosen[0].attr, maxC = 0;
+  for (const [k, v] of Object.entries(attrCounts)) { if (v > maxC) { maxC = v; mainAttr = k; } }
+
+  return {
+    wordStr, damage: calcTotal("damage"), heal: calcTotal("heal"),
+    buff: calcTotal("buff"), debuff: calcTotal("debuff"), diceCount: attrCounts.dice,
+    aiMultiplier: aiMultiplier.toFixed(2), aiComment, mainAttr
+  };
+}
+
+function updateEffectPreview() {
+  const bar = document.getElementById("effect-summary-bar");
+  const res = evaluateWord(selectedIndices);
+  if (!res) { bar.innerHTML = `<span>漢字を並べてください（AI判定待機中）</span>`; return; }
+  let html = `<span style="color:#ffcc00;">「${res.wordStr}」(AI倍率x${res.aiMultiplier})</span>`;
+  if (res.damage > 0) html += `<span class="stat-badge attr-damage">攻:${res.damage}</span>`;
+  if (res.heal > 0) html += `<span class="stat-badge attr-heal">癒:${res.heal}</span>`;
+  if (res.buff > 0) html += `<span class="stat-badge attr-buff">バフ:+${res.buff}%</span>`;
+  if (res.debuff > 0) html += `<span class="stat-badge attr-debuff">デバフ:-${res.debuff}%</span>`;
+  if (res.diceCount > 0) html += `<span class="stat-badge attr-dice">サイコロ×${res.diceCount}</span>`;
+  bar.innerHTML = html;
+}
+
+function showMessage(text) {
+  return new Promise(resolve => {
+    const box = document.getElementById("message-box");
+    box.innerHTML = ""; let i = 0;
+    const timer = setInterval(() => {
+      box.innerHTML += text[i] === "\n" ? "<br>" : text[i];
+      i++;
+      if (i >= text.length) { clearInterval(timer); setTimeout(resolve, 650); }
+    }, 28);
+  });
+}
+
+function triggerPlayerDamageEffect() {
+  const container = document.getElementById("game-container");
+  container.classList.remove("damage-flash");
+  void container.offsetWidth;
+  container.classList.add("damage-flash");
+}
+
+function updateHpUI() {
+  const pPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+  const ePct = Math.max(0, Math.min(100, (enemy.hp / enemy.maxHp) * 100));
+  document.getElementById("player-hp-bar").style.width = pPct + "%";
+  document.getElementById("player-hp-text").innerText = `HP: ${Math.max(0, player.hp)} / ${player.maxHp}`;
+  document.getElementById("enemy-hp-bar").style.width = ePct + "%";
+  document.getElementById("enemy-hp-text").innerText = `HP: ${Math.max(0, enemy.hp)} / ${enemy.maxHp}`;
+}
+
+async function executeTurn() {
+  if (isBusy || selectedIndices.length === 0) return;
+  isBusy = true; renderHand();
+
+  const res = evaluateWord(selectedIndices);
+  triggerCanvasEffect(res.mainAttr);
+  await showMessage(`ゆうしゃは 「${res.wordStr}」 を となえた！\nAI判定：${res.aiComment}`);
+
+  let finalDamage = Math.round(res.damage * player.atkBuff);
+
+  for (let d = 0; d < res.diceCount; d++) {
+    const rollType = Math.floor(Math.random() * 6);
+    const val = Math.floor(Math.random() * 100) + 1;
+    if (rollType === 0) {
+      finalDamage += val;
+      await showMessage(`サイコロのめ！ 敵に ${val} の ついかダメージ！`);
+    } else if (rollType === 1) {
+      player.hp -= val; triggerPlayerDamageEffect(); updateHpUI();
+      await showMessage(`サイコロのめ！ なんと じぶんに ${val} の ダメージ！`);
+    } else if (rollType === 2) {
+      player.hp = Math.min(player.maxHp, player.hp + val); updateHpUI();
+      await showMessage(`サイコロのめ！ HPが ${val} かいふくした！`);
+    } else if (rollType === 3) {
+      player.atkBuff += val / 100;
+      await showMessage(`サイコロのめ！ こうげきりょくが ${val}% アップ！`);
+    } else if (rollType === 4) {
+      player.atkBuff = Math.max(0.2, player.atkBuff - val / 100);
+      await showMessage(`サイコロのめ！ じぶんに デバフ！ こうげきが ${val}% ダウン！`);
+    } else {
+      const mult = (0.25 + Math.random() * 3.75).toFixed(2);
+      finalDamage = Math.round(finalDamage * parseFloat(mult));
+      await showMessage(`サイコロのめ！ ダメージが ${mult}倍 に へんかした！`);
+    }
+  }
+
+  if (res.buff > 0) { player.atkBuff += res.buff / 100; await showMessage(`ゆうしゃの こうげきりょくが ${res.buff}% あがった！`); }
+  if (res.debuff > 0) { enemy.atkDebuff = Math.max(0.2, enemy.atkDebuff - res.debuff / 100); await showMessage(`${enemy.name}の こうげきりょくを ${res.debuff}% さげた！`); }
+  if (res.heal > 0) { player.hp = Math.min(player.maxHp, player.hp + res.heal); updateHpUI(); await showMessage(`ゆうしゃの キズが ${res.heal} かいふくした！`); }
+
+  if (finalDamage > 0) {
+    enemy.hp -= finalDamage; totalChallengeDamage += finalDamage; updateHpUI();
+    await showMessage(`${enemy.name}に ${finalDamage} の ダメージを あたえた！`);
+  }
+
+  if (gameMode === "multi" && conn && conn.open) {
+    conn.send({ type: "attack", damage: finalDamage, word: res.wordStr });
+    if (enemy.hp <= 0) { await showMessage(`あいてを たおした！ あなたの かち！`); backToTitle(); return; }
+    await showMessage(`あいての ターンを まっています...`);
+    return;
+  }
+
+  if (gameMode === "challenge") {
+    if (turnCount >= 5) {
+      saveRanking(totalChallengeDamage);
+      await showMessage(`5ターン しゅうりょう！\nごうけいダメージ： ${totalChallengeDamage} ポイント！`);
+      showRanking(); return;
+    }
+    turnCount++;
+    document.getElementById("stage-info").innerText = `CHALLENGE TURN ${turnCount} / 5 (累計: ${totalChallengeDamage})`;
+    isBusy = false; dealHand(); return;
+  }
+
+  if (enemy.hp <= 0) {
+    await showMessage(`${enemy.name}を たおした！`);
+    if (stage >= 5) { await showMessage(`おめでとう！ 全5ステージを せいはした！`); backToTitle(); return; }
+    stage++; setupStoryStage(stage); isBusy = false; dealHand(); return;
+  }
+
+  const enemyDmg = Math.max(5, Math.round((12 + stage * 6) * enemy.atkDebuff));
+  player.hp -= enemyDmg; triggerPlayerDamageEffect(); updateHpUI();
+  await showMessage(`${enemy.name}の こうげき！\nゆうしゃは ${enemyDmg} の ダメージを うけた！`);
+
+  if (player.hp <= 0) { await showMessage(`ゆうしゃは ちからつきた……`); backToTitle(); return; }
+  isBusy = false; dealHand();
+}
+
+function hideAllOverlays() { document.querySelectorAll(".overlay-screen").forEach(el => el.classList.add("hidden")); }
+function backToTitle() {
+  isBusy = false; if (peer) { peer.destroy(); peer = null; }
+  hideAllOverlays(); document.getElementById("title-screen").classList.remove("hidden"); loadRemoteConfig();
+}
+function startStoryMode() {
+  gameMode = "story"; stage = 1; player = { hp: 100, maxHp: 100, atkBuff: 1.0, defBuff: 1.0 };
+  setupStoryStage(1); hideAllOverlays(); dealHand();
+}
+function setupStoryStage(s) {
+  const eData = STORY_ENEMIES[s - 1];
+  enemy = { name: eData.name, hp: eData.hp, maxHp: eData.hp, atkDebuff: 1.0 };
+  document.getElementById("stage-info").innerText = `STORY STAGE ${s} / 5`;
+  document.getElementById("enemy-name").innerText = enemy.name;
+  drawEnemyPixelArt(s); updateHpUI(); showMessage(`${enemy.name} が あらわれた！`);
+}
+
+function startChallengeMode() {
+  gameMode = "challenge"; turnCount = 1; totalChallengeDamage = 0;
+  player = { hp: 100, maxHp: 100, atkBuff: 1.0, defBuff: 1.0 };
+  enemy = { name: "きょだいサンドバッグ", hp: 99999, maxHp: 99999, atkDebuff: 1.0 };
+  document.getElementById("stage-info").innerText = `CHALLENGE TURN 1 / 5 (累計: 0)`;
+  document.getElementById("enemy-name").innerText = enemy.name;
+  drawEnemyPixelArt(4); updateHpUI(); hideAllOverlays(); dealHand();
+  showMessage(`5ターンで どれだけ ダメージを だせるか ちょうせんだ！`);
+}
+
+function saveRanking(score) {
+  let list = JSON.parse(localStorage.getItem("kanji_battler_rank") || "[]");
+  list.push({ score, date: new Date().toLocaleDateString() });
+  list.sort((a, b) => b.score - a.score);
+  localStorage.setItem("kanji_battler_rank", JSON.stringify(list.slice(0, 5)));
+}
+
+function showRanking() {
+  hideAllOverlays(); document.getElementById("ranking-screen").classList.remove("hidden");
+  const list = JSON.parse(localStorage.getItem("kanji_battler_rank") || "[]");
+  const el = document.getElementById("ranking-list");
+  el.innerHTML = list.length === 0 ? "まだ きろくが ありません。"
+    : list.map((item, idx) => `${idx + 1}位： ${item.score} ダメージ (${item.date})`).join("<br><br>");
+}
+
+function openMultiSetup() {
+  hideAllOverlays(); document.getElementById("multi-screen").classList.remove("hidden");
+  document.getElementById("multi-status").innerText = "";
+}
+function getRoomId() {
+  const pass = document.getElementById("room-pass").value.trim();
+  if (!/^\d{6}$/.test(pass)) { alert("6桁の数字を入力してください"); return null; }
+  return "kanji-battler-room-" + pass;
+}
+function hostMultiGame() {
+  const roomId = getRoomId(); if (!roomId) return;
+  document.getElementById("multi-status").innerText = "あいての さんかを まっています...";
+  peer = new Peer(roomId);
+  peer.on("connection", (c) => { conn = c; isHost = true; setupMultiBattle(true); });
+}
+function joinMultiGame() {
+  const roomId = getRoomId(); if (!roomId) return;
+  document.getElementById("multi-status").innerText = "せつぞくちゅう...";
+  peer = new Peer();
+  peer.on("open", () => {
+    conn = peer.connect(roomId);
+    conn.on("open", () => { isHost = false; setupMultiBattle(false); });
+  });
+}
+
+function setupMultiBattle(myTurnFirst) {
+  gameMode = "multi";
+  player = { hp: 500, maxHp: 500, atkBuff: 1.0, defBuff: 1.0 };
+  enemy = { name: "ライバルのゆうしゃ", hp: 500, maxHp: 500, atkDebuff: 1.0 };
+  document.getElementById("stage-info").innerText = "MULTI BATTLE (HP 500)";
+  document.getElementById("enemy-name").innerText = enemy.name;
+  drawEnemyPixelArt(5); updateHpUI(); hideAllOverlays(); dealHand();
+
+  conn.on("data", async (data) => {
+    if (data.type === "attack") {
+      player.hp -= data.damage;
+      if (data.damage > 0) triggerPlayerDamageEffect();
+      updateHpUI();
+      await showMessage(`あいては 「${data.word}」 を となえた！\n${data.damage} の ダメージを うけた！`);
+      if (player.hp <= 0) { await showMessage("まけてしまった……"); backToTitle(); return; }
+      isBusy = false; dealHand(); showMessage("あなたの ターンです！");
+    }
+  });
+
+  if (myTurnFirst) { isBusy = false; showMessage("マッチングせいこう！ あなたの せんこう です！"); }
+  else { isBusy = true; renderHand(); showMessage("マッチングせいこう！ あいての ターンを まっています..."); }
+}
+</script>
+</body>
+</html>
+
